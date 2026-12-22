@@ -11,7 +11,7 @@ WorkBuddy 目前只有 PPT 预览自带「自由框选模式」；本工具补�
 
 ![视频预览里的自由框选模式](docs/screenshot-video.png)
 
-> 环境要求：Windows 10/11、Node.js 22（需要全局 `WebSocket` 与 `fetch`）、WorkBuddy 桌面版（5.12.3 / 5.13.2 实测）。
+> 环境要求：Windows 10/11 或 macOS、Node.js 22（需要全局 `WebSocket` 与 `fetch`）、WorkBuddy 桌面版（5.12.3 / 5.13.2 实测；**macOS 启动器已适配但尚未在 Mac 上实测**，见下方「macOS 支持说明」）。
 >
 > 测试环境：Windows 11 + Node.js 22。WorkBuddy **5.12.3** 下四类预览全部链路实测通过；**5.13.2** 下已验证 Word/DOCX、HTML 网页、视频预览（真实“白色贵宾跳跃.mp4”任务）与主窗口注入通道（详见下方兼容性说明）。
 
@@ -25,7 +25,14 @@ WorkBuddy 目前只有 PPT 预览自带「自由框选模式」；本工具补�
 node launch.mjs --restart
 ```
 
-或者直接双击 `start-freeframe.cmd`。
+或者直接双击 `start-freeframe.cmd`（Windows）/ `start-freeframe.command`（macOS，首次双击前如无执行权限，在终端运行一次 `chmod +x start-freeframe.command`）。
+
+macOS 上如果自动找不到 WorkBuddy.app，手动指定可执行文件再启动：
+
+```bash
+export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"
+node launch.mjs --restart
+```
 
 - `--restart` 会先关闭正在运行的 WorkBuddy，再用 `--remote-debugging-port=9444` 重新启动它，然后在本窗口前台运行框选 host；**不要关掉这个黑窗口**（Ctrl+C 结束 host，WorkBuddy 会保持运行）。
 - WorkBuddy 已经在带调试端口运行时，直接 `node launch.mjs` 即可（只启动 host，不会重启 WorkBuddy）。
@@ -93,6 +100,14 @@ node launch.mjs --debug       启动时设置 WBFF_DEBUG=1，把最后一次框�
   或等 WorkBuddy 后续版本修复 PDF 预览后直接使用新版本。
 - 如果 `launch.mjs --restart` 之后 WorkBuddy 自己又重启了一遍（丢失调试端口），重新运行一次即可。
 
+### macOS 支持说明（启动器已适配，未在 Mac 实测）
+
+- 框选浮层（`page-ui.js` / `main-ui.js`）、CDP host（`host.mjs`）、截图与导入草稿的脚本都是跨平台的 Node / 浏览器脚本，不依赖 Windows API。
+- 平台差异集中在 `launch.mjs`：在 macOS 上会从 `/Applications/WorkBuddy.app` 或 `~/Applications/WorkBuddy.app` 的 `Contents/MacOS/` 查找主程序（名字含 WorkBuddy、排除 Helper），用 `ps` 查找 WorkBuddy 进程，`SIGTERM`（必要时 `SIGKILL`）结束后，以 `--remote-debugging-port=9444` 重新启动 WorkBuddy。
+- 如果 WorkBuddy 不在上述目录，设置 `export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"`（以你机器上的实际路径为准）；可运行 `node launch.mjs status` 查看识别的程序、进程、CDP 端口与页面 target。
+- **尚未在 Mac 上验证的部分**：WorkBuddy macOS 版的界面与预览页结构是否和 Windows 版完全一致（预览 target 的 URL 路径、iframe 类型、miora-viewer 视频查看页等）。如果注入后预览右上角没有出现开关，请把 `node launch.mjs status` 的输出和预览页的 target 列表发到 issue，就能按需补充适配。
+- 如果 macOS 提示没有权限或「无法打开」脚本：在终端执行 `chmod +x start-freeframe.command`；Node 用 Homebrew 安装时脚本已把 `/opt/homebrew/bin`、`/usr/local/bin` 加进 PATH。
+
 ---
 
 ## 原理
@@ -116,8 +131,9 @@ WorkBuddy 的官方插件体系（技能 / 连接器）没有 UI 注入入口，
 
 | 文件 | 作用 |
 | --- | --- |
-| `launch.mjs` | 启动器：检测/重启 WorkBuddy 并开启 CDP 端口，然后前台运行 host |
-| `start-freeframe.cmd` | 双击入口，等价于 `node launch.mjs --restart` |
+| `launch.mjs` | 启动器（Windows 已实测 / macOS 已适配未实测）：检测/重启 WorkBuddy 并开启 CDP 端口，然后前台运行 host |
+| `start-freeframe.cmd` | Windows 双击入口，等价于 `node launch.mjs --restart` |
+| `start-freeframe.command` | macOS 双击入口，等价于 `node launch.mjs --restart` |
 | `host.mjs` | Node host：连接 CDP、注入浮层、处理选区截图与 WorkBuddy 草稿编排 |
 | `page-ui.js` | 注入到预览页面（PDF / DOCX / HTML iframe / miora-viewer 视频与图片查看页）的浮层脚本（Shadow DOM、开关、拖选、意见输入框、滚轮/按键/滚动取消等；视频选区可在页面内直接取帧） |
 | `main-ui.js` | 注入到 WorkBuddy 主窗口的浮层脚本（主窗口 DOM 内嵌 `<video>` 的兜底路径，浮层贴靠到活动预览区，不遮挡聊天输入框） |
@@ -130,7 +146,7 @@ WorkBuddy 的官方插件体系（技能 / 连接器）没有 UI 注入入口，
 ## 已知限制与注意
 
 - **需要带调试端口启动 WorkBuddy**：会重启 WorkBuddy 一次（`launch.mjs --restart`），请先保存好正在编辑的内容；重启后未发送的输入框草稿会丢。
-- **WorkBuddy 自己更新后会丢掉调试端口**：重新运行 `node launch.mjs --restart`。WorkBuddy 内部页面结构（输入框类名、预览 target 路径等）升级后也可能变化；本工具在 5.12.3 上四类预览全部测试通过，5.13.2 上 Word/HTML/视频测试通过，5.13.2 的 PDF 预览受该版本自身打开超时影响。
+- **WorkBuddy 自己更新后会丢掉调试端口**：重新运行 `node launch.mjs --restart`。WorkBuddy 内部页面结构（输入框类名、预览 target 路径等）升级后也可能变化；本工具在 Windows 版 5.12.3 上四类预览全部测试通过，Windows 版 5.13.2 上 Word/HTML/视频测试通过（该版本 PDF 预览受 WorkBuddy 自身打开超时影响）；**macOS 版仅完成启动器适配，尚未实机验证**。
 - **调试端口只在本次运行开启**：CDP 9444 只监听本机回环地址；能访问本机 9444 端口的本地程序都能控制 WorkBuddy 页面，这是调试端口本身的性质。不用时 Ctrl+C 结束 host，正常退出 WorkBuddy 再正常打开即可关闭端口。
 - 截图通过 CDP 以设备像素比（1~2 倍）截取；超大画面也能截，但超大选区文件会更大。
 - 主窗口有多个预览/多个 WorkBuddy 窗口时：host 只认带聊天输入框的主窗口；其它独立预览小窗不在注入范围。

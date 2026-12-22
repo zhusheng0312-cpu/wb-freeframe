@@ -14,8 +14,11 @@
  *
  * Env:
  *   WBFF_PORT         CDP port (default 9444)
- *   WORKBUDDY_EXE     explicit path to WorkBuddy-app.exe
+ *   WORKBUDDY_EXE     explicit path to the WorkBuddy executable
+ *                     (Windows: ...\WorkBuddy-app.exe; macOS: /Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy)
  *   WBFF_DEBUG=1      host saves the last captured selection to logs/last-capture.png
+ *
+ * Supported platforms: Windows (tested), macOS (launcher supported, not tested on a Mac yet).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +33,8 @@ const RESTART = args.includes('--restart') || args.includes('-r');
 const HOST_ONLY = args.includes('--host-only');
 const STATUS = args.includes('status') || args.includes('--status');
 const DEBUG = args.includes('--debug') || process.env.WBFF_DEBUG === '1';
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
 
 try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch (e) {}
 
@@ -53,9 +58,65 @@ function psJson(script) {
   }
 }
 
+function runText(cmd, args) {
+  try {
+    return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch (e) {
+    return '';
+  }
+}
+
+// macOS: list WorkBuddy app processes from `ps` (main process + helpers all live under *.app/Contents/MacOS/).
+function macProcs() {
+  const out = runText('ps', ['-axo', 'pid=,command=']);
+  const list = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const cmd = m[2];
+    if (!pid || pid === process.pid) continue;
+    if (!/\.app\/Contents\/MacOS\//.test(cmd) || !/workbuddy/i.test(cmd)) continue;
+    list.push({ ProcessId: pid, ExecutablePath: cmd.split(/\s+/)[0], Command: cmd, Name: cmd.slice(0, 120) });
+  }
+  return list;
+}
+
+// macOS: WorkBuddy.app/Contents/MacOS/<executable>. Prefer a non-Helper file whose name contains "WorkBuddy".
+function macExeFromApp(appDir) {
+  const macos = path.join(appDir, 'Contents', 'MacOS');
+  let entries = [];
+  try { entries = fs.readdirSync(macos, { withFileTypes: true }); } catch (e) { return null; }
+  const files = entries.filter((d) => d.isFile() && !/Helper/i.test(d.name)).map((d) => d.name);
+  files.sort((a, b) => (Number(/workbuddy/i.test(b)) - Number(/workbuddy/i.test(a))));
+  for (const name of files) {
+    const full = path.join(macos, name);
+    try { if (fs.statSync(full).isFile()) return full; } catch (e) {}
+  }
+  return null;
+}
+
+function macFindExe() {
+  // 1) standard app bundles
+  const home = process.env.HOME || '';
+  for (const app of ['/Applications/WorkBuddy.app', path.join(home, 'Applications', 'WorkBuddy.app')]) {
+    const exe = macExeFromApp(app);
+    if (exe) return exe;
+  }
+  // 2) a running main process (not a Helper)
+  for (const p of workbuddyProcs()) {
+    const exe = p.ExecutablePath;
+    if (!exe || /Helper/i.test(exe)) continue;
+    try { if (fs.existsSync(exe) && /workbuddy/i.test(exe)) return exe; } catch (e) {}
+  }
+  return null;
+}
+
 function findExe() {
   const envExe = process.env.WORKBUDDY_EXE;
   if (envExe && fs.existsSync(envExe)) return envExe;
+  if (IS_MAC) return macFindExe();
+  if (!IS_WIN) return null;
   // 1) A running WorkBuddy process knows its own executable.
   const procs = psJson("Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'WorkBuddy-app.exe' } | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress");
   if (procs.length && procs[0].ExecutablePath && fs.existsSync(procs[0].ExecutablePath)) return procs[0].ExecutablePath;
@@ -79,6 +140,8 @@ function findExe() {
 }
 
 function workbuddyProcs() {
+  if (IS_MAC) return macProcs();
+  if (!IS_WIN) return [];
   const list = psJson("Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^WorkBuddy' } | Select-Object ProcessId,ExecutablePath,Name | ConvertTo-Json -Compress");
   return list.filter((p) => p && p.ProcessId);
 }
@@ -106,15 +169,22 @@ async function waitCdp(totalMs) {
   return null;
 }
 
-function killWorkBuddy() {
+function killWorkBuddy(force) {
   const procs = workbuddyProcs();
   if (!procs.length) return;
-  console.log('正在关闭正在运行的 WorkBuddy 进程 ' + procs.map((p) => p.ProcessId).join(',') + ' ...');
-  try {
-    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^WorkBuddy' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }"
-    ], { windowsHide: true });
-  } catch (e) {}
+  console.log((force ? '正在强制关闭' : '正在关闭') + '正在运行的 WorkBuddy 进程 ' + procs.map((p) => p.ProcessId).join(',') + ' ...');
+  if (IS_WIN) {
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        "Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^WorkBuddy' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }"
+      ], { windowsHide: true });
+    } catch (e) {}
+    return;
+  }
+  // macOS (and other POSIX): SIGTERM first; ensureWorkBuddy escalates to SIGKILL if still alive.
+  for (const p of procs) {
+    try { process.kill(p.ProcessId, force ? 'SIGKILL' : 'SIGTERM'); } catch (e) {}
+  }
 }
 
 async function ensureWorkBuddy() {
@@ -130,11 +200,19 @@ async function ensureWorkBuddy() {
       console.error('请先完全退出 WorkBuddy（托盘里也退出），或运行：node launch.mjs --restart');
       return false;
     }
-    killWorkBuddy();
+    killWorkBuddy(false);
     for (let i = 0; i < 40; i++) {
       await sleep(250);
       procs = workbuddyProcs();
       if (!procs.length) break;
+    }
+    if (procs.length && !IS_WIN) {
+      killWorkBuddy(true);
+      for (let i = 0; i < 12; i++) {
+        await sleep(250);
+        procs = workbuddyProcs();
+        if (!procs.length) break;
+      }
     }
     if (procs.length) {
       console.error('仍有 WorkBuddy 进程未退出：' + procs.map((p) => p.ProcessId).join(','));
@@ -144,7 +222,14 @@ async function ensureWorkBuddy() {
   }
   const exe = findExe();
   if (!exe) {
-    console.error('找不到 WorkBuddy-app.exe。可设置环境变量 WORKBUDDY_EXE 指向它。');
+    if (IS_MAC) {
+      console.error('找不到 WorkBuddy.app。请确认它安装在 /Applications 或 ~/Applications，');
+      console.error('或设置：export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"');
+    } else if (!IS_WIN) {
+      console.error('当前系统不在支持范围（支持 Windows 与 macOS）。');
+    } else {
+      console.error('找不到 WorkBuddy-app.exe。可设置环境变量 WORKBUDDY_EXE 指向它。');
+    }
     return false;
   }
   launcherLog('WorkBuddy: ' + exe);
