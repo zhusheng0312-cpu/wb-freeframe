@@ -11,7 +11,7 @@ WorkBuddy 目前只有 PPT 预览自带「自由框选模式」；本工具补�
 
 ![视频预览里的自由框选模式](docs/screenshot-video.png)
 
-> 环境要求：Windows 10/11 或 macOS、Node.js 22（需要全局 `WebSocket` 与 `fetch`）、WorkBuddy 桌面版（5.12.3 / 5.13.2 实测；**macOS 启动器已适配但尚未在 Mac 上实测**，见下方「macOS 支持说明」）。
+> 环境要求：Windows 10/11 或 macOS 11+、Node.js 22（需要全局 `WebSocket` 与 `fetch`）、WorkBuddy 桌面版（5.12.3 / 5.13.2 实测；**macOS 启动器已适配，并按官方 5.13.2 darwin 安装包静态核对，但尚未在 Mac 真机运行**，见下方「macOS 支持说明」）。
 >
 > 测试环境：Windows 11 + Node.js 22。WorkBuddy **5.12.3** 下四类预览全部链路实测通过；**5.13.2** 下已验证 Word/DOCX、HTML 网页、视频预览（真实“白色贵宾跳跃.mp4”任务）与主窗口注入通道（详见下方兼容性说明）。
 
@@ -30,7 +30,7 @@ node launch.mjs --restart
 macOS 上如果自动找不到 WorkBuddy.app，手动指定可执行文件再启动：
 
 ```bash
-export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"
+export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/Electron"
 node launch.mjs --restart
 ```
 
@@ -100,12 +100,18 @@ node launch.mjs --debug       启动时设置 WBFF_DEBUG=1，把最后一次框�
   或等 WorkBuddy 后续版本修复 PDF 预览后直接使用新版本。
 - 如果 `launch.mjs --restart` 之后 WorkBuddy 自己又重启了一遍（丢失调试端口），重新运行一次即可。
 
-### macOS 支持说明（启动器已适配，未在 Mac 实测）
+### macOS 支持说明（启动器已适配，官方 5.13.2 安装包已静态核对；未在 Mac 真机运行）
 
+- 官方 macOS 版确实存在：官网下载与更新接口（`https://www.workbuddy.cn/v2/update?platform=workbuddy-darwin-arm64`）给出 darwin-arm64 / darwin-x64 安装包（5.13.2）。
+- 对官方 `WorkBuddy-darwin-arm64-5.13.2.46730741` 安装包做了静态核对（用 HTTP Range 读取 zip 目录、Info.plist 和 app.asar，没有在 Mac 上运行）：
+  - `Info.plist`：`CFBundleName=WorkBuddy`、`CFBundleIdentifier=com.tencent.workbuddy.mac`、`CFBundleExecutable=Electron`、最低系统 macOS 11.0；`Contents/MacOS/` 下主程序就是 `Electron`（arm64 Mach-O）。
+  - `app.asar` 的 `package.json` 与 Windows 5.13.2 一致（`@genie/workbuddy-desktop` 5.13.2，`main = main/index.js`），Renderer 资源数量一致（各 4168 个，仅构建 hash 不同）。
+  - 本插件依赖的页面钩子（`conversation-input__box`、`data-slate-editor`、`data-content-block-type`、`cr-clickable-path`、`mediaPreviewContent`、`artifact-slot-panel__card`、`ai-page-html-editor__frame`、`miora-viewer`、`/static/pdf/`、`/static/doc/`、`/static/slide/` 等）在 macOS 包里的出现次数与 Windows 版完全相同 —— 两边是同一套前端代码，注入选择器一致。
+  - WorkBuddy 主进程自带 `WORKBUDDY_REMOTE_DEBUGGING_PORT` 环境变量开关（会执行 `app.commandLine.appendSwitch('remote-debugging-port', …)` 并放行 `127.0.0.1` / `localhost` 的调试来源），macOS 与 Windows 的主进程代码同源。`launch.mjs` 启动时会同时传入该环境变量与 `--remote-debugging-port=9444`。
 - 框选浮层（`page-ui.js` / `main-ui.js`）、CDP host（`host.mjs`）、截图与导入草稿的脚本都是跨平台的 Node / 浏览器脚本，不依赖 Windows API。
-- 平台差异集中在 `launch.mjs`：在 macOS 上会从 `/Applications/WorkBuddy.app` 或 `~/Applications/WorkBuddy.app` 的 `Contents/MacOS/` 查找主程序（名字含 WorkBuddy、排除 Helper），用 `ps` 查找 WorkBuddy 进程，`SIGTERM`（必要时 `SIGKILL`）结束后，以 `--remote-debugging-port=9444` 重新启动 WorkBuddy。
-- 如果 WorkBuddy 不在上述目录，设置 `export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"`（以你机器上的实际路径为准）；可运行 `node launch.mjs status` 查看识别的程序、进程、CDP 端口与页面 target。
-- **尚未在 Mac 上验证的部分**：WorkBuddy macOS 版的界面与预览页结构是否和 Windows 版完全一致（预览 target 的 URL 路径、iframe 类型、miora-viewer 视频查看页等）。如果注入后预览右上角没有出现开关，请把 `node launch.mjs status` 的输出和预览页的 target 列表发到 issue，就能按需补充适配。
+- 平台差异集中在 `launch.mjs`：macOS 下从 `/Applications/WorkBuddy.app` 或 `~/Applications/WorkBuddy.app` 的 `Contents/MacOS/` 找非 Helper 的主程序（实际文件名 `Electron`），用 `ps` 找 WorkBuddy 进程，`SIGTERM`（必要时 `SIGKILL`）结束后重新启动 WorkBuddy。
+- 如果 WorkBuddy 不在上述目录，设置 `export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/Electron"`（以你机器上的实际路径为准）；可运行 `node launch.mjs status` 查看识别的程序、进程、CDP 端口与页面 target。
+- **仍需在 Mac 真机上确认的部分**：系统首次启动授权 / 登录态等环境差异；如果注入后预览右上角没有出现开关，或草稿没有进入输入框，请把 `node launch.mjs status` 的输出和预览页的 target 列表发到 issue，就能按需补充适配。
 - 如果 macOS 提示没有权限或「无法打开」脚本：在终端执行 `chmod +x start-freeframe.command`；Node 用 Homebrew 安装时脚本已把 `/opt/homebrew/bin`、`/usr/local/bin` 加进 PATH。
 
 ---
@@ -146,7 +152,7 @@ WorkBuddy 的官方插件体系（技能 / 连接器）没有 UI 注入入口，
 ## 已知限制与注意
 
 - **需要带调试端口启动 WorkBuddy**：会重启 WorkBuddy 一次（`launch.mjs --restart`），请先保存好正在编辑的内容；重启后未发送的输入框草稿会丢。
-- **WorkBuddy 自己更新后会丢掉调试端口**：重新运行 `node launch.mjs --restart`。WorkBuddy 内部页面结构（输入框类名、预览 target 路径等）升级后也可能变化；本工具在 Windows 版 5.12.3 上四类预览全部测试通过，Windows 版 5.13.2 上 Word/HTML/视频测试通过（该版本 PDF 预览受 WorkBuddy 自身打开超时影响）；**macOS 版仅完成启动器适配，尚未实机验证**。
+- **WorkBuddy 自己更新后会丢掉调试端口**：重新运行 `node launch.mjs --restart`。WorkBuddy 内部页面结构（输入框类名、预览 target 路径等）升级后也可能变化；本工具在 Windows 版 5.12.3 上四类预览全部测试通过，Windows 版 5.13.2 上 Word/HTML/视频测试通过（该版本 PDF 预览受 WorkBuddy 自身打开超时影响）；**macOS 版仅完成启动器适配和官方安装包静态核对，尚未真机验证**。
 - **调试端口只在本次运行开启**：CDP 9444 只监听本机回环地址；能访问本机 9444 端口的本地程序都能控制 WorkBuddy 页面，这是调试端口本身的性质。不用时 Ctrl+C 结束 host，正常退出 WorkBuddy 再正常打开即可关闭端口。
 - 截图通过 CDP 以设备像素比（1~2 倍）截取；超大画面也能截，但超大选区文件会更大。
 - 主窗口有多个预览/多个 WorkBuddy 窗口时：host 只认带聊天输入框的主窗口；其它独立预览小窗不在注入范围。

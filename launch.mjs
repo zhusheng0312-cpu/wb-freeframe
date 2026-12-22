@@ -2,7 +2,8 @@
 /*
  * wb-freeframe launcher
  *
- * Starts WorkBuddy with --remote-debugging-port=<PORT>, waits for the CDP endpoint,
+ * Starts WorkBuddy with --remote-debugging-port=<PORT> and WORKBUDDY_REMOTE_DEBUGGING_PORT=<PORT>,
+ * waits for the CDP endpoint,
  * then runs host.mjs in the foreground. host.mjs injects the FreeFrame overlay into
  * artifact previews (PDF / Word / web iframe) and into the main-window video preview.
  *
@@ -224,7 +225,7 @@ async function ensureWorkBuddy() {
   if (!exe) {
     if (IS_MAC) {
       console.error('找不到 WorkBuddy.app。请确认它安装在 /Applications 或 ~/Applications，');
-      console.error('或设置：export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy"');
+      console.error('或设置：export WORKBUDDY_EXE="/Applications/WorkBuddy.app/Contents/MacOS/Electron"');
     } else if (!IS_WIN) {
       console.error('当前系统不在支持范围（支持 Windows 与 macOS）。');
     } else {
@@ -233,14 +234,17 @@ async function ensureWorkBuddy() {
     return false;
   }
   launcherLog('WorkBuddy: ' + exe);
+  // WorkBuddy's own main process honors WORKBUDDY_REMOTE_DEBUGGING_PORT (it calls
+  // app.commandLine.appendSwitch('remote-debugging-port', n) plus remote-allow-origins).
+  // Passing both the env var and the Chromium switch makes this work on Windows and macOS.
   const child = spawn(exe, ['--remote-debugging-port=' + PORT], {
     detached: true,
     stdio: 'ignore',
     cwd: path.dirname(exe),
-    env: process.env,
+    env: { ...process.env, WORKBUDDY_REMOTE_DEBUGGING_PORT: String(PORT) },
   });
   child.unref();
-  launcherLog(`已启动 WorkBuddy（pid ${child.pid}，--remote-debugging-port=${PORT}）`);
+  launcherLog(`已启动 WorkBuddy（pid ${child.pid}，--remote-debugging-port=${PORT}，WORKBUDDY_REMOTE_DEBUGGING_PORT=${PORT}）`);
   const up = await waitCdp(25000);
   if (!up) {
     console.error(`WorkBuddy 已启动，但 ${PORT} 端口在 25 秒内没有就绪。`);
