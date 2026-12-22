@@ -1,0 +1,51 @@
+{
+  "name": "wb-freeframe",
+  "version": "1.0.0",
+  "description": "WorkBuddy FreeFrame: a free-frame selection mode for WorkBuddy artifact previews (PDF / Word / web / video). Frame a region, write a comment, and stage the screenshot plus a numbered comment in the chat composer for you to send yourself. PPT previews keep WorkBuddy's own native free-frame mode.",
+  "license": "MIT",
+  "author": "zhusheng0312-cpu",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhusheng0312-cpu/wb-freeframe.git"
+  },
+  "homepage": "https://github.com/zhusheng0312-cpu/wb-freeframe#readme",
+  "bugs": {
+    "url": "https://github.com/zhusheng0312-cpu/wb-freeframe/issues"
+  },
+  "keywords": [
+    "workbuddy",
+    "freeframe",
+    "annotation",
+    "screenshot",
+    "review",
+    "pdf",
+    "docx",
+    "video",
+    "cdp"
+  ],
+  "type": "module",
+  "bin": {
+    "wb-freeframe": "launch.mjs"
+  },
+  "files": [
+    "host.mjs",
+    "page-ui.js",
+    "main-ui.js",
+    "launch.mjs",
+    "cdp-eval.mjs",
+    "shot.mjs",
+    "start-freeframe.cmd",
+    "docs/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node launch.mjs",
+    "restart": "node launch.mjs --restart",
+    "status": "node launch.mjs status",
+    "check": "node --check host.mjs && node --check launch.mjs && node --check cdp-eval.mjs && node --check shot.mjs && node --check page-ui.js && node --check main-ui.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

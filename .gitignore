@@ -1,0 +1,10 @@
+# runtime logs and debug captures
+logs/
+*.log
+
+# dependencies (this project has none by default)
+node_modules/
+
+# OS junk
+.DS_Store
+Thumbs.db
